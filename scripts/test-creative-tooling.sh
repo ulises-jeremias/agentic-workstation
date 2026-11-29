@@ -61,6 +61,15 @@ fi
 if [[ $* == *"h264_nvenc"* ]]; then
   exit 1
 fi
+if [[ $* == *"-f f32le"* && $* == *"pipe:1"* ]]; then
+  if [[ $* == *"bad_input.wav"* ]]; then
+    echo "bad_input.wav: Invalid data found when processing input" >&2
+    exit 1
+  fi
+  printf '%s' "$*" >"${TMP_FFMPEG_ARGS:-/dev/null}"
+  python3 -c 'import sys; sys.stdout.buffer.write(b"\x00\x00\x80\x3f" * 8)'
+  exit 0
+fi
 exit 0
 SH
 chmod +x "${MOCK_BIN}/ffmpeg"
@@ -240,4 +249,125 @@ run_setup --rollback 20261129T000001Z --project-mcp "${MOCK_HOME}/project" >/dev
 [[ "$(cat "${MOCK_HOME}/.claude.json")" == "$ORIG_CLAUDE" ]]
 [[ "$(cat "${MOCK_HOME}/.codex/config.toml")" == "$ORIG_CODEX" ]]
 
-echo "PASS: creative tooling setup, backups, idempotency, rollback, and doctor --verify"
+# 6. Verify creative-transcribe wrapper generation, syntax, CLI, and ffmpeg decode path.
+TMPL_FILE="${REPO_ROOT}/home/.chezmoiscripts/run_onchange_48-install-creative-tooling.sh.tmpl"
+python3 - "$SETUP_BIN" "$TMPL_FILE" <<'PY'
+import re, sys
+from pathlib import Path
+
+setup_src = Path(sys.argv[1]).read_text(encoding="utf-8")
+tmpl_src = Path(sys.argv[2]).read_text(encoding="utf-8")
+pat = re.compile(r"cat >\"\$wrapper\" <<WRAPPER\n(.*?)\nWRAPPER", re.S)
+m_setup = pat.search(setup_src)
+m_tmpl = pat.search(tmpl_src)
+assert m_setup and m_tmpl, "creative-transcribe WRAPPER block missing"
+assert m_setup.group(1) == m_tmpl.group(1), "creative-transcribe wrapper drifted between setup and chezmoi template"
+PY
+
+STUB_PY="${TMP}/stub-site"
+VENV_PY="${MOCK_HOME}/.local/share/creative-tools/faster-whisper/bin/python"
+mkdir -p "$STUB_PY" "$(dirname "$VENV_PY")"
+
+cat >"${STUB_PY}/numpy.py" <<'PY'
+import struct
+
+float32 = "float32"
+
+class ndarray:
+  def __init__(self, data):
+    self._data = data
+    self.size = len(data)
+    self.shape = (len(data),)
+
+  def copy(self):
+    return ndarray(list(self._data))
+
+def frombuffer(buf, dtype=None):
+  count = len(buf) // 4
+  vals = list(struct.unpack(f"<{count}f", buf[: count * 4]))
+  return ndarray(vals)
+PY
+
+cat >"${STUB_PY}/faster_whisper.py" <<'PY'
+from dataclasses import dataclass
+import numpy as np
+
+__version__ = "1.2.1"
+
+@dataclass
+class _Seg:
+  start: float
+  end: float
+  text: str
+
+@dataclass
+class _Info:
+  language: str
+  duration: float
+
+class WhisperModel:
+  def __init__(self, model, device="auto", compute_type="int8"):
+    self.model = model
+    self.device = device
+    self.compute_type = compute_type
+
+  def transcribe(self, audio, language=None):
+    assert isinstance(audio, np.ndarray), f"expected np.ndarray, got {type(audio)!r}"
+    assert audio.size > 0
+    return ([_Seg(0.0, 1.25, " Hello world ")], _Info(language or "en", 1.25))
+PY
+
+cat >"$VENV_PY" <<PY
+#!/usr/bin/env bash
+export PYTHONPATH="${STUB_PY}\${PYTHONPATH:+:\${PYTHONPATH}}"
+exec python3 "\$@"
+PY
+chmod +x "$VENV_PY"
+
+cat >"${MOCK_BIN}/uv" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+chmod +x "${MOCK_BIN}/uv"
+
+run_setup --skip-plugin --skip-mcp >/dev/null
+WRAPPER_BIN="${MOCK_HOME}/.local/bin/creative-transcribe"
+[[ -x $WRAPPER_BIN ]] || {
+  echo "missing generated wrapper: $WRAPPER_BIN" >&2
+  exit 1
+}
+
+python3 -m py_compile "$WRAPPER_BIN"
+PATH="${MOCK_BIN}:/usr/bin:/bin" "$WRAPPER_BIN" --help >/dev/null
+VERSION_OUT="$(PATH="${MOCK_BIN}:/usr/bin:/bin" "$WRAPPER_BIN" --version)"
+[[ $VERSION_OUT == "creative-transcribe (faster-whisper 1.2.1)" ]]
+
+FFMPEG_ARGS_FILE="${TMP}/ffmpeg.args"
+SRT_OUT="$(
+  TMP_FFMPEG_ARGS="$FFMPEG_ARGS_FILE" \
+    PATH="${MOCK_BIN}:/usr/bin:/bin" \
+    "$WRAPPER_BIN" "${TMP}/sample.mp4" --model tiny --language en --format srt -o -
+)"
+[[ $SRT_OUT == *"00:00:00,000 --> 00:00:01,250"* ]]
+[[ $SRT_OUT == *"Hello world"* ]]
+FFMPEG_ARGS="$(cat "$FFMPEG_ARGS_FILE")"
+[[ $FFMPEG_ARGS == *"-f f32le -acodec pcm_f32le -ac 1 -ar 16000 pipe:1"* ]]
+
+JSON_FILE="${TMP}/out.json"
+PATH="${MOCK_BIN}:/usr/bin:/bin" "$WRAPPER_BIN" "${TMP}/sample.wav" --format json -o "$JSON_FILE"
+python3 - "$JSON_FILE" <<'PY'
+import json, sys
+from pathlib import Path
+
+d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert d["language"] == "en"
+assert d["segments"][0]["text"] == "Hello world"
+PY
+
+if PATH="${MOCK_BIN}:/usr/bin:/bin" "$WRAPPER_BIN" "${TMP}/bad_input.wav" 2>"${TMP}/err.txt"; then
+  echo "expected creative-transcribe to fail on bad_input.wav" >&2
+  exit 1
+fi
+grep -q "ffmpeg failed to decode" "${TMP}/err.txt"
+
+echo "PASS: creative tooling setup, backups, idempotency, rollback, doctor --verify, and creative-transcribe ffmpeg decode"

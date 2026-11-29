@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`creative-transcribe` PyAV `metadata_errors` decoding failure** — decode input media via `ffmpeg` (`-f f32le -acodec pcm_f32le -ac 1 -ar 16000 pipe:1`) into a NumPy `float32` array before calling `WhisperModel.transcribe(...)`, avoiding `faster-whisper`'s `av.open(..., metadata_errors="ignore")` call that fails on newer PyAV; updated both `run_onchange_48-install-creative-tooling.sh.tmpl` and `dots-creative-setup`, plus `scripts/test-creative-tooling.sh`.
+
 - **Privileged package installs** — removed non-interactive `sudo` prechecks that silently skipped installs when credentials were not cached. Package managers and AUR helpers now invoke their normal sudo prompt; failed privileged installs remain failures so chezmoi can retry them.
 
 ### Added
