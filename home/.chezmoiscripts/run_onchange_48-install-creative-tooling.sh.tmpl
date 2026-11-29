@@ -175,7 +175,7 @@ install_faster_whisper_wrapper() {
     log "creating isolated venv for ${FASTER_WHISPER_SPEC}"
     uv venv "${venv_args[@]}" "$venv_dir"
   fi
-  if ! "${venv_dir}/bin/python" -c "import faster_whisper" >/dev/null 2>&1; then
+  if ! "${venv_dir}/bin/python" -c "import faster_whisper, numpy" >/dev/null 2>&1; then
     log "installing ${FASTER_WHISPER_SPEC} in ${venv_dir}"
     uv pip install --python "${venv_dir}/bin/python" "$FASTER_WHISPER_SPEC"
   else
@@ -189,9 +189,62 @@ install_faster_whisper_wrapper() {
 """Lightweight CLI wrapper around faster-whisper for local transcription."""
 import argparse
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+import numpy as np
 from faster_whisper import WhisperModel, __version__
+
+
+def decode_audio_ffmpeg(input_path: str) -> np.ndarray:
+  """Decode any media file to 16 kHz mono float32 PCM via ffmpeg."""
+  ffmpeg = shutil.which("ffmpeg")
+  if not ffmpeg:
+    raise RuntimeError("ffmpeg not found in PATH — required to decode media")
+  cmd = [
+    ffmpeg,
+    "-nostdin",
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-i",
+    input_path,
+    "-f",
+    "f32le",
+    "-acodec",
+    "pcm_f32le",
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "pipe:1",
+  ]
+  proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+  if proc.returncode != 0:
+    err = proc.stderr.decode("utf-8", errors="replace").strip()
+    raise RuntimeError(f"ffmpeg failed to decode {input_path}: {err or f'exit {proc.returncode}'}")
+  audio = np.frombuffer(proc.stdout, dtype=np.float32).copy()
+  if audio.size == 0:
+    raise RuntimeError(f"no audio samples decoded from {input_path}")
+  return audio
+
+
+def run_transcribe(audio: np.ndarray, args: argparse.Namespace):
+  """Run WhisperModel transcription, falling back to CPU when device=auto lacks CUDA libs."""
+  def _exec(device: str):
+    model = WhisperModel(args.model, device=device, compute_type=args.compute_type)
+    segments, info = model.transcribe(audio, language=args.language)
+    return list(segments), info
+
+  try:
+    return _exec(args.device)
+  except RuntimeError as exc:
+    msg = str(exc).lower()
+    if args.device == "auto" and any(tok in msg for tok in ("cublas", "cudnn", "cuda", "libnv")):
+      sys.stderr.write(f"creative-transcribe: CUDA runtime unavailable ({exc}); falling back to cpu\n")
+      return _exec("cpu")
+    raise
 
 
 def main() -> int:
@@ -208,9 +261,12 @@ def main() -> int:
   if not args.input:
     parser.print_help()
     return 2
-  model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)
-  segments, info = model.transcribe(args.input, language=args.language)
-  segs = list(segments)
+  try:
+    audio = decode_audio_ffmpeg(args.input)
+    segs, info = run_transcribe(audio, args)
+  except (RuntimeError, OSError) as exc:
+    sys.stderr.write(f"creative-transcribe: {exc}\n")
+    return 1
   if args.format == "json":
     payload = {
       "language": info.language,
