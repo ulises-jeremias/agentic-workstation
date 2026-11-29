@@ -48,7 +48,7 @@ technical + ai + data → full data AI stack
 | `python` | `install_group_python` | Python + uv + pipx |
 | `docker` | `install_group_docker` | Docker CLI |
 | `skills_productivity` | `install_group_skills_productivity` | Productivity CLIs (clickup, slack, rtk) |
-| `creative` | `install_group_creative` | Creative applications + media toolchain via `run_onchange_48-install-creative-tooling.sh.tmpl` (ffmpeg, MLT/melt, Kdenlive, Blender, `mcp-kdenlive` via pipx). Diagnose with `dots-creative-doctor` |
+| `creative` | `install_group_creative` | Creative applications + media toolchain via `run_onchange_48-install-creative-tooling.sh.tmpl` (ffmpeg, MLT/melt, Kdenlive, Blender, pinned Python creative tools via `uv tool` / `pipx`, Arch package checks). Setup/wire with `dots-creative-setup` and diagnose with `dots-creative-doctor --verify` |
 
 > **Workstation installs tools, Toolkit owns orchestration.** Workstation ensures `tmux` + `Herdr` (+ `herdr integration install opencode`) exist; Toolkit owns `agent-toolkit swarm doctor` and `agent-toolkit swarm start --recipe pair --ui herdr|tmux --runner opencode`.
 

@@ -14,6 +14,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Reproducible Creative Studio provisioning & setup (`dots-creative-setup`, `dots-creative-doctor --verify`)**:
+  - Updated `run_onchange_48-install-creative-tooling.sh.tmpl` to install/upgrade pinned Python creative tools (`mcp-kdenlive==0.3.0`, `edge-tts==7.4.1`, `scenedetect==0.7.3`, `yt-dlp==2026.11.23`, `piper-tts==1.8.0`, and isolated `faster-whisper==1.2.1` + `creative-transcribe`) via `uv tool install --upgrade` (falling back to `pipx`), while checking the Arch/HorneroOS creative suite non-destructively.
+  - Added standalone idempotent `dots-creative-setup` (`--dry-run`, `--verify`, `--rollback`, `--allowed-roots`, `--project-mcp`, `--skip-tools`, `--skip-plugin`, `--skip-mcp`) with timestamped `.bak-<timestamp>` backups before modifying JSON/TOML harness configs (`veasel`, `opencode`, `claude`, `codex`).
+  - Enhanced `dots-creative-doctor` with `--verify`, Arch/HorneroOS package checks, Python tool checks, Creative Studio plugin/MCP wiring checks, and truthful `h264_nvenc` vs `libx264` fallback probes.
+  - Added isolated unit/integration test `scripts/test-creative-tooling.sh` and updated `docs/CREATIVE_WORKSTATION.md`, `docs/wiki/CLI.md`, and `docs/wiki/PROFILES.md`.
+
 - Optional `creative` profile/group: provisions ffmpeg, MLT/melt, Kdenlive
   and Blender plus the Kdenlive MCP (`mcp-kdenlive` via pipx) for Agent
   Toolkit Creative Studio, with a read-only `dots-creative-doctor`

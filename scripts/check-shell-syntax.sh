@@ -48,6 +48,16 @@ if [[ -f scripts/test-install-agent-toolkit.sh ]]; then
   fi
 fi
 
+if [[ -f scripts/test-creative-tooling.sh ]]; then
+  info "running: scripts/test-creative-tooling.sh"
+  if ! bash scripts/test-creative-tooling.sh; then
+    fail "creative-tooling tests failed"
+    status=1
+  else
+    ok "valid: creative-tooling unit tests"
+  fi
+fi
+
 if [[ ${status} -eq 0 ]]; then
   ok "all shell scripts passed syntax validation"
 fi
