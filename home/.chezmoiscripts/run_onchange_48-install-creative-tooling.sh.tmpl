@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Creative tooling — installed only when the creative group is enabled.
-# Provisions system creative applications for Agent Toolkit Creative
-# Studio (skills/MCP definitions stay in agent-toolkit; this script only
-# makes the applications available). Idempotent; never rewrites existing
-# OBS/REAPER/audio configuration and never enables recording of any kind.
+# Provisions core creative applications and pinned Python creative tools for
+# Agent Toolkit Creative Studio (skills/MCP definitions stay in agent-toolkit;
+# this script only makes the executables available). Idempotent; never rewrites
+# existing user configs/credentials and never enables recording of any kind.
 {{- $gCreative := index . "install_group_creative" | default false -}}
 {{- if $gCreative }}
 set -eo pipefail
@@ -24,6 +24,9 @@ log() { printf '%b[creative-tooling]%b %s\n' "$c_blue" "$c_reset" "$*"; }
 warn() { printf '%b[creative-tooling]%b %s\n' "$c_yellow" "$c_reset" "$*"; }
 ok() { printf '%b[creative-tooling]%b %s\n' "$c_green" "$c_reset" "$*"; }
 has_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+# Ensure user-local bin dirs are visible during provisioning.
+export PATH="${HOME}/.local/bin:${HOME}/.cargo/bin:${PATH}"
 
 # translate_pkg maps a canonical package name to the distro package.
 # Prints an empty string when there is no safe mapping (caller warns).
@@ -94,33 +97,163 @@ install_pkg blender blender
 {{- end }}
 {{- end }}
 
-# Kdenlive MCP server for agent clients (PyPI name: mcp-kdenlive).
-# Installed as an isolated pipx app; skipped when pipx is absent so this
-# script never reaches for sudo pip. Capability install/enablement stays
-# with agent-toolkit — this only provides the executable.
-# Pinned to the reviewed release verified end-to-end by Agent Toolkit
-# (mcp/registry/kdenlive.yaml records the evaluated upstream revision;
-# 0.3.0 is the reviewed PyPI release of that line). Bump deliberately,
-# never float on latest.
-KDENLIVE_MCP_VERSION="0.3.0"
-if has_cmd kdenlive-mcp; then
-  installed_version="$(kdenlive-mcp --version 2>/dev/null || true)"
-  if [[ $installed_version == *"$KDENLIVE_MCP_VERSION"* ]]; then
-    ok "already installed: $installed_version"
-  else
-    warn "kdenlive-mcp present but not the pinned $KDENLIVE_MCP_VERSION (found: ${installed_version:-unknown}) — left as-is; align with: pipx install --force mcp-kdenlive==$KDENLIVE_MCP_VERSION"
+# Check full Arch/HorneroOS creative suite presence without modifying optional apps.
+if has_cmd pacman; then
+  missing_arch_pkgs=()
+  for pkg in kdenlive mlt ffmpeg blender gimp krita inkscape obs-studio reaper sox espeak-ng wf-recorder grim slurp imagemagick fluidsynth; do
+    if pacman -Q "$pkg" >/dev/null 2>&1; then
+      ok "arch package present: $pkg"
+    else
+      missing_arch_pkgs+=("$pkg")
+    fi
+  done
+  if ((${#missing_arch_pkgs[@]} > 0)); then
+    warn "optional Arch/HorneroOS packages not installed: ${missing_arch_pkgs[*]}"
+    warn "install any you need with: sudo pacman -S --needed ${missing_arch_pkgs[*]}"
   fi
-elif has_cmd pipx; then
-  log "installing mcp-kdenlive==$KDENLIVE_MCP_VERSION via pipx"
-  pipx install "mcp-kdenlive==$KDENLIVE_MCP_VERSION" || warn "pipx install mcp-kdenlive failed — run it manually to see why"
-else
-  warn "pipx not found — skipping kdenlive-mcp (enable the python group, then: pipx install mcp-kdenlive==$KDENLIVE_MCP_VERSION)"
 fi
+
+# Pinned Python creative tools (CLI/MCP servers).
+# Prefer `uv tool install --upgrade` and fall back to `pipx` when uv is absent.
+KDENLIVE_MCP_SPEC="mcp-kdenlive==0.3.0"
+EDGE_TTS_SPEC="edge-tts==7.4.1"
+SCENEDETECT_SPEC="scenedetect==0.7.3"
+YT_DLP_SPEC="yt-dlp==2026.11.23"
+PIPER_TTS_SPEC="piper-tts==1.8.0"
+FASTER_WHISPER_SPEC="faster-whisper==1.2.1"
+
+install_py_tool() {
+  local spec="$1" bin="$2" py_ver="${3:-}"
+  if has_cmd uv; then
+    local -a uv_args=(tool install --upgrade)
+    if [[ -n $py_ver ]] && uv python find "$py_ver" >/dev/null 2>&1; then
+      uv_args+=(--python "$py_ver")
+    fi
+    log "ensuring ${spec} via uv tool"
+    if uv "${uv_args[@]}" "$spec"; then
+      ok "installed/verified: ${bin} (${spec})"
+    else
+      warn "uv tool install failed for ${spec} — run manually to inspect"
+    fi
+  elif has_cmd pipx; then
+    log "ensuring ${spec} via pipx"
+    if pipx list --short 2>/dev/null | grep -qxF "${spec%%==*}"; then
+      pipx upgrade "${spec%%==*}" || warn "pipx upgrade failed for ${spec}"
+    else
+      pipx install "$spec" || warn "pipx install failed for ${spec}"
+    fi
+  else
+    warn "neither uv nor pipx found — skipping ${spec} (enable the python group first)"
+  fi
+}
+
+install_py_tool "$KDENLIVE_MCP_SPEC" kdenlive-mcp
+install_py_tool "$EDGE_TTS_SPEC" edge-tts
+install_py_tool "$SCENEDETECT_SPEC" scenedetect
+install_py_tool "$YT_DLP_SPEC" yt-dlp
+install_py_tool "$PIPER_TTS_SPEC" piper 3.12
+
+# faster-whisper provides a Python library without a console script; provision
+# an isolated venv + ~/.local/bin/creative-transcribe wrapper idempotently.
+install_faster_whisper_wrapper() {
+  local data_home="${XDG_DATA_HOME:-${HOME}/.local/share}"
+  local venv_dir="${data_home}/creative-tools/faster-whisper"
+  local bin_dir="${HOME}/.local/bin"
+  local wrapper="${bin_dir}/creative-transcribe"
+
+  if ! has_cmd uv; then
+    warn "uv not found — skipping faster-whisper isolated venv (install uv or run: pipx install openai-whisper)"
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$venv_dir")" "$bin_dir"
+  local -a venv_args=()
+  if uv python find 3.12 >/dev/null 2>&1; then
+    venv_args+=(--python 3.12)
+  fi
+  if [[ ! -x "${venv_dir}/bin/python" ]]; then
+    log "creating isolated venv for ${FASTER_WHISPER_SPEC}"
+    uv venv "${venv_args[@]}" "$venv_dir"
+  fi
+  if ! "${venv_dir}/bin/python" -c "import faster_whisper" >/dev/null 2>&1; then
+    log "installing ${FASTER_WHISPER_SPEC} in ${venv_dir}"
+    uv pip install --python "${venv_dir}/bin/python" "$FASTER_WHISPER_SPEC"
+  else
+    ok "already installed: ${FASTER_WHISPER_SPEC}"
+  fi
+
+  if [[ ! -e $wrapper ]] || grep -q "managed-by: creative-studio-provisioning" "$wrapper" 2>/dev/null; then
+    cat >"$wrapper" <<WRAPPER
+#!${venv_dir}/bin/python
+# managed-by: creative-studio-provisioning
+"""Lightweight CLI wrapper around faster-whisper for local transcription."""
+import argparse
+import json
+import sys
+from pathlib import Path
+from faster_whisper import WhisperModel, __version__
+
+
+def main() -> int:
+  parser = argparse.ArgumentParser(description="Transcribe audio/video with faster-whisper")
+  parser.add_argument("input", nargs="?", help="Path to audio or video file")
+  parser.add_argument("--model", default="small", help="Whisper model size/name (default: small)")
+  parser.add_argument("--language", default=None, help="Language code (e.g. es, en)")
+  parser.add_argument("--format", choices=["txt", "json", "srt"], default="txt", help="Output format")
+  parser.add_argument("--device", default="auto", help="Device: auto, cpu, cuda")
+  parser.add_argument("--compute-type", default="int8", help="CTranslate2 compute type (default: int8)")
+  parser.add_argument("-o", "--output", default="-", help="Output file path or - for stdout")
+  parser.add_argument("--version", action="version", version=f"creative-transcribe (faster-whisper {__version__})")
+  args = parser.parse_args()
+  if not args.input:
+    parser.print_help()
+    return 2
+  model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)
+  segments, info = model.transcribe(args.input, language=args.language)
+  segs = list(segments)
+  if args.format == "json":
+    payload = {
+      "language": info.language,
+      "duration": info.duration,
+      "segments": [{"start": s.start, "end": s.end, "text": s.text.strip()} for s in segs],
+    }
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+  elif args.format == "srt":
+    def fmt(t: float) -> str:
+      ms = int(round(t * 1000))
+      h, rem = divmod(ms, 3600000)
+      m, rem = divmod(rem, 60000)
+      s, ms = divmod(rem, 1000)
+      return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+    lines = []
+    for idx, s in enumerate(segs, 1):
+      lines.append(f"{idx}\n{fmt(s.start)} --> {fmt(s.end)}\n{s.text.strip()}\n")
+    text = "\n".join(lines)
+  else:
+    text = "\n".join(s.text.strip() for s in segs) + "\n"
+  if args.output == "-":
+    sys.stdout.write(text)
+  else:
+    Path(args.output).write_text(text, encoding="utf-8")
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
+WRAPPER
+    chmod +x "$wrapper"
+    ok "installed/verified: creative-transcribe"
+  else
+    warn "${wrapper} exists and is user-managed — leaving untouched"
+  fi
+}
+
+install_faster_whisper_wrapper
 
 if has_cmd kdenlive-mcp; then
   log "diagnosing creative toolchain (kdenlive-mcp diagnose)"
   kdenlive-mcp diagnose || warn "kdenlive-mcp diagnose reported missing pieces — run dots-creative-doctor for details"
 fi
 
-ok "creative tooling step complete (run: dots-creative-doctor)"
+ok "creative tooling step complete (run: dots-creative-setup --dry-run && dots-creative-doctor --verify)"
 {{ end -}}

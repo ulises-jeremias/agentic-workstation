@@ -20,6 +20,8 @@
 | `dots-bootstrap` | Re-run `chezmoi apply` with dry-run preview |
 | `dots-workstation-audit` | Inventory AI tool installs, auth hints, and privacy/config metadata without printing secrets |
 | `dots-security-audit` | Run shallow workstation security checks for sensitive permissions and baseline paths |
+| `dots-creative-doctor` | Read-only Creative Studio diagnostics (apps, Arch packages, Python tools, `h264_nvenc` vs `libx264`, MCP wiring, `--verify` / `--json`) |
+| `dots-creative-setup` | Idempotent Creative Studio setup: Python tools (`uv tool`/pipx), plugin checkout + Veasel link, multi-harness `kdenlive` MCP wiring (`--dry-run`, `.bak-*`, `--rollback`) |
 | `agent-toolkit swarm doctor` | **Toolkit-owned** swarm health check (run after `dots-doctor`) |
 | `agent-toolkit swarm start --recipe pair --ui herdr\|tmux --runner opencode "Task"` | **Toolkit-owned** swarm orchestration — starts a swarm. Workstation only provisions `tmux`/`herdr`/`herdr integration install opencode` |
 | `herdr` | Herdr app UI; `herdr integration install opencode` ensures OpenCode integration; `herdr integration list --json` to verify |

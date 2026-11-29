@@ -56,6 +56,9 @@ jobs:
       - name: Test AI agents install helper
         run: bash scripts/test-install-ai-agents-lib.sh
 
+      - name: Test creative tooling setup and diagnostics
+        run: bash scripts/test-creative-tooling.sh
+
       - name: Check Markdown tables
         run: bash scripts/check-markdown-tables.sh
 
@@ -159,7 +162,7 @@ jobs:
 
           echo ""
           echo "=== Verifying scripts are executable ==="
-          for script in dots-doctor dots-skills dots-loadenv dots-update-check dots-bootstrap dots-devcompanion; do
+          for script in dots-doctor dots-creative-doctor dots-creative-setup dots-skills dots-loadenv dots-update-check dots-bootstrap dots-devcompanion; do
             if [ -x "$HOME/.local/bin/$script" ]; then
               echo "PASS: $script is executable"
             else
@@ -254,7 +257,7 @@ jobs:
 
           echo ""
           echo "=== Verifying scripts are executable ==="
-          for script in dots-doctor dots-skills dots-loadenv dots-update-check dots-bootstrap dots-devcompanion; do
+          for script in dots-doctor dots-creative-doctor dots-creative-setup dots-skills dots-loadenv dots-update-check dots-bootstrap dots-devcompanion; do
             if [ -x "$HOME/.local/bin/$script" ]; then
               echo "PASS: $script is executable"
             else
