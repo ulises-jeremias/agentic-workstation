@@ -314,6 +314,8 @@ class WhisperModel:
   def transcribe(self, audio, language=None):
     assert isinstance(audio, np.ndarray), f"expected np.ndarray, got {type(audio)!r}"
     assert audio.size > 0
+    if self.device == "auto" and language == "cuda_fallback_test":
+      raise RuntimeError("Library libcublas.so.12 is not found or cannot be loaded")
     return ([_Seg(0.0, 1.25, " Hello world ")], _Info(language or "en", 1.25))
 PY
 
@@ -369,5 +371,12 @@ if PATH="${MOCK_BIN}:/usr/bin:/bin" "$WRAPPER_BIN" "${TMP}/bad_input.wav" 2>"${T
   exit 1
 fi
 grep -q "ffmpeg failed to decode" "${TMP}/err.txt"
+
+FALLBACK_OUT="$(
+  PATH="${MOCK_BIN}:/usr/bin:/bin" \
+    "$WRAPPER_BIN" "${TMP}/sample.wav" --language cuda_fallback_test --format txt -o - 2>"${TMP}/fallback.err"
+)"
+[[ $FALLBACK_OUT == "Hello world" ]]
+grep -q "falling back to cpu" "${TMP}/fallback.err"
 
 echo "PASS: creative tooling setup, backups, idempotency, rollback, doctor --verify, and creative-transcribe ffmpeg decode"

@@ -230,6 +230,23 @@ def decode_audio_ffmpeg(input_path: str) -> np.ndarray:
   return audio
 
 
+def run_transcribe(audio: np.ndarray, args: argparse.Namespace):
+  """Run WhisperModel transcription, falling back to CPU when device=auto lacks CUDA libs."""
+  def _exec(device: str):
+    model = WhisperModel(args.model, device=device, compute_type=args.compute_type)
+    segments, info = model.transcribe(audio, language=args.language)
+    return list(segments), info
+
+  try:
+    return _exec(args.device)
+  except RuntimeError as exc:
+    msg = str(exc).lower()
+    if args.device == "auto" and any(tok in msg for tok in ("cublas", "cudnn", "cuda", "libnv")):
+      sys.stderr.write(f"creative-transcribe: CUDA runtime unavailable ({exc}); falling back to cpu\n")
+      return _exec("cpu")
+    raise
+
+
 def main() -> int:
   parser = argparse.ArgumentParser(description="Transcribe audio/video with faster-whisper")
   parser.add_argument("input", nargs="?", help="Path to audio or video file")
@@ -246,12 +263,10 @@ def main() -> int:
     return 2
   try:
     audio = decode_audio_ffmpeg(args.input)
+    segs, info = run_transcribe(audio, args)
   except (RuntimeError, OSError) as exc:
     sys.stderr.write(f"creative-transcribe: {exc}\n")
     return 1
-  model = WhisperModel(args.model, device=args.device, compute_type=args.compute_type)
-  segments, info = model.transcribe(audio, language=args.language)
-  segs = list(segments)
   if args.format == "json":
     payload = {
       "language": info.language,
