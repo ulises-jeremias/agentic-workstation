@@ -1,3 +1,12 @@
+> [!WARNING]
+> **This repository has been archived.**
+>
+> Everything that remained active in `agentic-workstation` has been integrated directly into:
+> - **[`ulises-jeremias/dotfiles`](https://github.com/ulises-jeremias/dotfiles)** — machine provisioning, Creative Studio tooling, AI CLI toolchain, editors, and Arch/HorneroOS chezmoi configuration.
+> - **[`ulises-jeremias/agent-toolkit`](https://github.com/ulises-jeremias/agent-toolkit)** — all portable AI skills, agents, MCP templates, loops, packs, and the native `agent-toolkit` CLI.
+>
+> Please use those repositories going forward.
+
 <div align="center">
 
 <img alt="agentic-workstation" src="static/hero-banner.svg" width="100%">
